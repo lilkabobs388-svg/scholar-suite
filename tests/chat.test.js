@@ -53,7 +53,12 @@ test('uses a distinct Groq model when no other reviewer is available', async t =
   t.after(() => { for (const [k,v] of Object.entries(old)) { if (v === undefined) delete process.env[k]; else process.env[k] = v } })
   process.env.GROQ_API_KEY = 'test'; delete process.env.GEMINI_API_KEY; delete process.env.OPENROUTER_API_KEY
   t.mock.method(globalThis, 'fetch', async (_url, options) => {
-    const model = JSON.parse(options.body).model
+    const body = JSON.parse(options.body)
+    const model = body.model
+    if (model === 'qwen/qwen3.8-27b') {
+      assert.equal(body.response_format.type, 'json_schema')
+      assert.equal(body.response_format.json_schema.strict, true)
+    }
     return { ok: true, json: async () => ({ choices: [{ message: { content: JSON.stringify(
       model === 'qwen/qwen3.8-27b' ? { translation: 'Reviewed', flags: [] } : { translation: 'Draft' }
     ) } }] }) }
