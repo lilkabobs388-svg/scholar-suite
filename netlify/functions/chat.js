@@ -23,7 +23,11 @@ async function complete(provider, messages, maxTokens) {
     body: JSON.stringify({ model: provider.model, messages, max_tokens: maxTokens }),
     signal: AbortSignal.timeout(20000)
   });
-  if (!response.ok) throw new Error(`${provider.name} returned ${response.status}`);
+  if (!response.ok) {
+    const error = new Error('Provider request failed');
+    error.kind = response.status === 429 ? 'rate_limited' : 'provider_error';
+    throw error;
+  }
   const data = await response.json();
   const text = data.choices?.[0]?.message?.content;
   if (!text) throw new Error('Empty model response');
@@ -31,6 +35,24 @@ async function complete(provider, messages, maxTokens) {
 }
 function parseJson(text) {
   return JSON.parse(text.replace(/^\s*```(?:json)?\s*|\s*```\s*$/g, '').trim());
+}
+function failureKind(error) {
+  if (error?.kind) return error.kind;
+  if (error?.name === 'TimeoutError' || error?.name === 'AbortError') return 'timeout';
+  if (error instanceof SyntaxError) return 'invalid_json';
+  return 'provider_error';
+}
+function applyReview(original, checked) {
+  if (checked.corrected?.translation) return checked.corrected;
+  if (typeof checked.translation !== 'string' || !checked.translation.trim()) throw new SyntaxError('Incomplete review');
+  const result = { ...original, translation: checked.translation };
+  for (const field of ['explanation', 'studyTip']) {
+    if (typeof checked[field] === 'string' && checked[field].trim()) result[field] = checked[field];
+  }
+  for (const field of ['terms', 'irab']) {
+    if (Array.isArray(checked[field])) result[field] = checked[field].slice(0, field === 'irab' ? 3 : 5);
+  }
+  return result;
 }
 function reply(data, statusCode = 200) {
   return { statusCode, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) };
@@ -54,21 +76,27 @@ export const handler = async (event) => {
   if (!draft) return reply({ error: 'No model is available. Check provider availability and try again later.' });
   let review;
   if (body.review) {
-    review = { status: 'unavailable', provider: primary.name };
-    for (const provider of available.filter(p => p.name !== primary.name)) {
+    const attempts = [];
+    review = { status: 'unavailable', provider: primary.name, reason: 'no_alternate', attempts };
+    let original;
+    try { original = parseJson(draft); }
+    catch { review.reason = 'invalid_draft'; }
+    for (const provider of original ? available.filter(p => p.name !== primary.name) : []) {
       try {
-        const original = parseJson(draft);
         const response = await complete(provider, [
-          ...messages,
-          { role: 'assistant', content: draft },
-          { role: 'user', content: 'Review the draft against the original passage. Return JSON only with corrected (the complete eight-field translation object) and flags (an array of concise disagreements or uncertainties). Check grammar, terminology and vowel marks. Avoid inventing information.' }
-        ], maxTokens);
+          { role: 'system', content: 'Review a classical Arabic translation against the supplied passage. Return JSON only with translation (complete corrected translation), explanation (short), terms (up to 5 objects with arabic, transliteration, meaning), irab (up to 3 corrected entries with word, role, state, explanation), and flags (short disagreements or uncertainties). Keep the response concise. Preserve the source meaning and technical terms. An imperative such as اعلم is built on sukun. In Hikmah, distinguish the substrate from the form inhering in it. Omit uncertain grammatical labels.' },
+          { role: 'user', content: JSON.stringify({ passage: body.messages.filter(m => m.role === 'user').map(m => m.content).join('\n'), draft: original, instructions: String(body.system || '') }) }
+        ], Math.min(maxTokens, 1600));
         const checked = parseJson(response);
-        if (!checked.corrected?.translation || !Array.isArray(checked.flags)) throw new Error('Incomplete review');
-        review = { status: 'reviewed', provider: primary.name, reviewer: provider.name, draft: original, reviewed: checked.corrected, flags: checked.flags };
-        draft = JSON.stringify(checked.corrected);
+        if (!Array.isArray(checked.flags)) throw new SyntaxError('Incomplete review');
+        const corrected = applyReview(original, checked);
+        review = { status: 'reviewed', provider: primary.name, reviewer: provider.name, draft: original, reviewed: corrected, flags: checked.flags.filter(f => typeof f === 'string').slice(0, 6) };
+        draft = JSON.stringify(corrected);
         break;
-      } catch { /* Keep the draft if another reviewer is unavailable. */ }
+      } catch (error) {
+        attempts.push({ provider: provider.name, reason: failureKind(error) });
+        review.reason = 'review_failed';
+      }
     }
   }
   return reply({ content: [{ type: 'text', text: draft }], ...(review ? { review } : {}) });
