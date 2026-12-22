@@ -39,13 +39,29 @@ test('reports a rate-limited reviewer and keeps the draft', async t => {
   const old = Object.fromEntries(keys.map(k => [k, process.env[k]]))
   t.after(() => { for (const [k,v] of Object.entries(old)) { if (v === undefined) delete process.env[k]; else process.env[k] = v } })
   process.env.GROQ_API_KEY = 'test'; process.env.GEMINI_API_KEY = 'test'; delete process.env.OPENROUTER_API_KEY
-  t.mock.method(globalThis, 'fetch', async url => url.includes('groq') ?
-    { ok: true, json: async () => ({ choices: [{ message: { content: '{"translation":"Draft"}' } }] }) } :
-    { ok: false, status: 429 })
+  t.mock.method(globalThis, 'fetch', async (url, options) => url.includes('groq') && JSON.parse(options.body).model !== 'qwen/qwen3.8-27b' ?
+    { ok: true, json: async () => ({ choices: [{ message: { content: '{"translation":"Draft"}' } }] }) } : { ok: false, status: 429 })
   const result = JSON.parse((await handler(event({ review: true }))).body)
   assert.equal(result.review.reason, 'review_failed')
-  assert.deepEqual(result.review.attempts, [{ provider: 'Gemini', reason: 'rate_limited' }])
+  assert.deepEqual(result.review.attempts, [{ provider: 'Gemini', reason: 'rate_limited' }, { provider: 'Groq Qwen', reason: 'rate_limited' }])
   assert.equal(JSON.parse(result.content[0].text).translation, 'Draft')
+})
+
+test('uses a distinct Groq model when no other reviewer is available', async t => {
+  const keys = ['GROQ_API_KEY', 'GEMINI_API_KEY', 'OPENROUTER_API_KEY']
+  const old = Object.fromEntries(keys.map(k => [k, process.env[k]]))
+  t.after(() => { for (const [k,v] of Object.entries(old)) { if (v === undefined) delete process.env[k]; else process.env[k] = v } })
+  process.env.GROQ_API_KEY = 'test'; delete process.env.GEMINI_API_KEY; delete process.env.OPENROUTER_API_KEY
+  t.mock.method(globalThis, 'fetch', async (_url, options) => {
+    const model = JSON.parse(options.body).model
+    return { ok: true, json: async () => ({ choices: [{ message: { content: JSON.stringify(
+      model === 'qwen/qwen3.8-27b' ? { translation: 'Reviewed', flags: [] } : { translation: 'Draft' }
+    ) } }] }) }
+  })
+  const result = JSON.parse((await handler(event({ review: true }))).body)
+  assert.equal(result.review.reviewer, 'Groq Qwen')
+  assert.equal(result.review.status, 'reviewed')
+  assert.equal(JSON.parse(result.content[0].text).translation, 'Reviewed')
 })
 
 test('applies compact reviewer corrections without losing other fields', async t => {
