@@ -19,6 +19,15 @@ const groqReviewer = {
   name: 'Groq Qwen', key: 'GROQ_API_KEY', model: 'qwen/qwen3.8-27b',
   url: 'https://api.groq.com/openai/v1/chat/completions'
 };
+const stringField = { type: 'string' };
+const objectSchema = properties => ({ type: 'object', properties, required: Object.keys(properties), additionalProperties: false });
+const reviewSchema = objectSchema({
+  translation: stringField,
+  explanation: stringField,
+  terms: { type: 'array', items: objectSchema({ arabic: stringField, transliteration: stringField, meaning: stringField }) },
+  irab: { type: 'array', items: objectSchema({ word: stringField, role: stringField, state: stringField, explanation: stringField }) },
+  flags: { type: 'array', items: stringField }
+});
 
 async function complete(provider, messages, maxTokens) {
   const key = process.env[provider.key];
@@ -26,7 +35,13 @@ async function complete(provider, messages, maxTokens) {
   const response = await fetch(provider.url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
-    body: JSON.stringify({ model: provider.model, messages, max_tokens: maxTokens }),
+    body: JSON.stringify({
+      model: provider.model, messages, max_tokens: maxTokens,
+      ...(provider === groqReviewer ? {
+        reasoning_effort: 'none',
+        response_format: { type: 'json_schema', json_schema: { name: 'translation_review', strict: true, schema: reviewSchema } }
+      } : {})
+    }),
     signal: AbortSignal.timeout(20000)
   });
   if (!response.ok) {
