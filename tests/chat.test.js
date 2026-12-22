@@ -33,3 +33,33 @@ test('returns reviewed output and flags', async t => {
   assert.deepEqual(result.review.flags, ['Check wording'])
   assert.equal(result.review.draft.translation, 'Draft')
 })
+
+test('reports a rate-limited reviewer and keeps the draft', async t => {
+  const keys = ['GROQ_API_KEY', 'GEMINI_API_KEY', 'OPENROUTER_API_KEY']
+  const old = Object.fromEntries(keys.map(k => [k, process.env[k]]))
+  t.after(() => { for (const [k,v] of Object.entries(old)) { if (v === undefined) delete process.env[k]; else process.env[k] = v } })
+  process.env.GROQ_API_KEY = 'test'; process.env.GEMINI_API_KEY = 'test'; delete process.env.OPENROUTER_API_KEY
+  t.mock.method(globalThis, 'fetch', async url => url.includes('groq') ?
+    { ok: true, json: async () => ({ choices: [{ message: { content: '{"translation":"Draft"}' } }] }) } :
+    { ok: false, status: 429 })
+  const result = JSON.parse((await handler(event({ review: true }))).body)
+  assert.equal(result.review.reason, 'review_failed')
+  assert.deepEqual(result.review.attempts, [{ provider: 'Gemini', reason: 'rate_limited' }])
+  assert.equal(JSON.parse(result.content[0].text).translation, 'Draft')
+})
+
+test('applies compact reviewer corrections without losing other fields', async t => {
+  const keys = ['GROQ_API_KEY', 'GEMINI_API_KEY', 'OPENROUTER_API_KEY']
+  const old = Object.fromEntries(keys.map(k => [k, process.env[k]]))
+  t.after(() => { for (const [k,v] of Object.entries(old)) { if (v === undefined) delete process.env[k]; else process.env[k] = v } })
+  process.env.GROQ_API_KEY = 'test'; process.env.GEMINI_API_KEY = 'test'; delete process.env.OPENROUTER_API_KEY
+  t.mock.method(globalThis, 'fetch', async url => ({ ok: true, json: async () => ({ choices: [{ message: {
+    content: JSON.stringify(url.includes('groq') ? { translation: 'Draft', source: 'Nahw' } :
+      { translation: 'Corrected', irab: [], flags: ['Check the term'] })
+  } }] }) }))
+  const result = JSON.parse((await handler(event({ review: true }))).body)
+  const answer = JSON.parse(result.content[0].text)
+  assert.equal(answer.translation, 'Corrected')
+  assert.equal(answer.source, 'Nahw')
+  assert.equal(result.review.status, 'reviewed')
+})
