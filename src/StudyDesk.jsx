@@ -100,7 +100,7 @@ function PassagePractice({ passage, subject, language, saveWords }) {
     {message && <p role="status">{message}</p>}
   </aside>;
 }
-function Translate({ save, bookmark, sendToResearch, subjects, setSubjects, subject, setSubject, saveWords }) {
+function Translate({ save, bookmark, acceptReview, sendToResearch, subjects, setSubjects, subject, setSubject, saveWords }) {
   const [input, setInput] = useState('');
   const [language, setLanguage] = useState('English');
   const [direction, setDirection] = useState('ar');
@@ -181,7 +181,7 @@ function Translate({ save, bookmark, sendToResearch, subjects, setSubjects, subj
       {result.terms?.length > 0 && <><h3>Definitions of key terms</h3>{result.terms.map((t,i) => <p key={i}><span className="arabic">{t.arabic}</span> · {t.transliteration} · {t.meaning}</p>)}</>}
       {result.irab?.length > 0 && <><h3>I’rab notes</h3>{result.irab.map((r,i) => <p key={i}>{r.word} · {r.role} · {r.state} · {r.explanation}</p>)}</>}
       {result.studyTip && <p className="tip">Study tip · {result.studyTip}</p>}
-      {meta && <><p className="hint">{meta.status === 'reviewed' ? `Reviewed by ${meta.reviewer}` : meta.reason === 'no_alternate' ? 'Second review unavailable. No alternate provider was available.' : meta.reason === 'invalid_draft' ? 'Second review could not read the draft.' : 'Second review failed. Try again later.'}</p><button onClick={() => setCompare(!compare)}>{compare ? 'Hide review' : 'Compare outputs'}</button>{compare && <div><p>{meta.status === 'reviewed' ? 'Second review completed. Verify disagreements against your text.' : 'Review unavailable.'}</p><div className="compare"><p>Draft · {meta.draft?.translation}</p><p>Review · {meta.reviewed?.translation || 'Unavailable'}</p></div>{meta.flags?.map((f,i) => <p key={i}>Verify this · {f}</p>)}{meta.attempts?.map((a,i) => <p className="hint" key={i}>{a.provider} · {a.reason.replaceAll('_',' ')}</p>)}</div>}</>}
+      {meta && <><p className="hint">{meta.status === 'reviewed' ? `Reviewed by ${meta.reviewer}` : meta.reason === 'no_alternate' ? 'Second review unavailable. No alternate provider was available.' : meta.reason === 'invalid_draft' ? 'Second review could not read the draft.' : 'Second review failed. Try again later.'}</p><button onClick={() => setCompare(!compare)}>{compare ? 'Hide review' : 'Compare outputs'}</button>{compare && <div><p>{meta.status === 'reviewed' ? 'Second review completed. Verify disagreements against your text.' : 'Review unavailable.'}</p><div className="compare"><p>Draft · {meta.draft?.translation}</p><p>Review · {meta.reviewed?.translation || 'Unavailable'}</p></div>{meta.flags?.map((f,i) => <p key={i}>Verify this · {f}</p>)}{meta.attempts?.map((a,i) => <p className="hint" key={i}>{a.provider} · {a.reason.replaceAll('_',' ')}</p>)}{meta.reviewed && <button onClick={() => { setResult(meta.reviewed); const next = { ...meta, accepted: true }; setMeta(next); acceptReview(savedId, next); }} disabled={meta.accepted}>Use reviewed version</button>}</div>}</>}
       <div className="actions wrap"><button onClick={() => bookmark(savedId)}>♡ Bookmark</button><button onClick={() => sendToResearch(result.translation)}>Research notes</button><button onClick={exportCard}>Image card</button><button onClick={() => window.print()}>Print / PDF</button></div>
     </div>}
     </div></div>
@@ -390,7 +390,7 @@ export default function StudyDesk() {
     <aside className="desk-side"><div className="brand"><span className="seal">✦</span><div>Scholar Suite<small>STUDY DESK</small></div></div><IconNav tab={tab} setTab={setTab} /></aside>
     <main className="desk-main"><header className="desk-header"><div className="mobile-brand">✦ Scholar Suite</div><span className="desktop-label">Personal study desk</span><button onClick={() => setTheme(theme === 'light' ? 'dark' : 'light')}>{theme === 'light' ? '☾ Dark' : '☀ Light'}</button></header>
       <AnimatePresence mode="wait"><motion.div key={tab} className="desk-content" initial={{ opacity: 0, y: 5 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: .15 }}>
-        {tab === 'Translate' && <Translate subjects={subjects} setSubjects={setSubjects} subject={subject} setSubject={setSubject} saveWords={items => setEntries(old => [...items, ...old])} save={e => setEntries(old => [e, ...old])} bookmark={id => setEntries(old => old.map(e => e.id === id ? { ...e, bookmarked: true } : e))} sendToResearch={t => { setPrefill(t); setTab('Research'); }} />}
+        {tab === 'Translate' && <Translate subjects={subjects} setSubjects={setSubjects} subject={subject} setSubject={setSubject} saveWords={items => setEntries(old => [...items, ...old])} save={e => setEntries(old => [e, ...old])} acceptReview={(id, meta) => setEntries(old => old.map(e => e.id === id ? { ...e, result: meta.reviewed, meta } : e))} bookmark={id => setEntries(old => old.map(e => e.id === id ? { ...e, bookmarked: true } : e))} sendToResearch={t => { setPrefill(t); setTab('Research'); }} />}
         {tab === 'Research' && <ResearchDesk initial={prefill} library={library.library} save={e => setEntries(old => [e, ...old])} />}
         {tab === 'Library' && <Library {...library} />}
         {tab === 'Saved' && <Saved entries={entries} setEntries={setEntries} />}

@@ -113,8 +113,11 @@ export const handler = async (event) => {
         const checked = parseJson(response);
         if (!Array.isArray(checked.flags)) throw new SyntaxError('Incomplete review');
         const corrected = applyReview(original, checked);
-        review = { status: 'reviewed', provider: primary.name, reviewer: provider.name, draft: original, reviewed: corrected, flags: checked.flags.filter(f => typeof f === 'string').slice(0, 6) };
-        draft = JSON.stringify(corrected);
+        const flags = checked.flags.filter(f => typeof f === 'string').slice(0, 5);
+        if (corrected.translation.trim() !== original.translation?.trim()) {
+          flags.push('Translation wording differs. Verify both versions against the passage.');
+        }
+        review = { status: 'reviewed', provider: primary.name, reviewer: provider.name, draft: original, reviewed: corrected, flags };
         break;
       } catch (error) {
         attempts.push({ provider: provider.name, reason: failureKind(error) });

@@ -29,8 +29,9 @@ test('returns reviewed output and flags', async t => {
     choices: [{ message: { content: JSON.stringify(url.includes('groq') ? { translation: 'Draft' } : { corrected: { translation: 'Review' }, flags: ['Check wording'] }) } }]
   }) }))
   const result = JSON.parse((await handler(event({ review: true }))).body)
-  assert.equal(JSON.parse(result.content[0].text).translation, 'Review')
-  assert.deepEqual(result.review.flags, ['Check wording'])
+  assert.equal(JSON.parse(result.content[0].text).translation, 'Draft')
+  assert.equal(result.review.reviewed.translation, 'Review')
+  assert.deepEqual(result.review.flags, ['Check wording', 'Translation wording differs. Verify both versions against the passage.'])
   assert.equal(result.review.draft.translation, 'Draft')
 })
 
@@ -66,7 +67,8 @@ test('uses a distinct Groq model when no other reviewer is available', async t =
   const result = JSON.parse((await handler(event({ review: true }))).body)
   assert.equal(result.review.reviewer, 'Groq Qwen')
   assert.equal(result.review.status, 'reviewed')
-  assert.equal(JSON.parse(result.content[0].text).translation, 'Reviewed')
+  assert.equal(JSON.parse(result.content[0].text).translation, 'Draft')
+  assert.equal(result.review.reviewed.translation, 'Reviewed')
 })
 
 test('applies compact reviewer corrections without losing other fields', async t => {
@@ -80,7 +82,9 @@ test('applies compact reviewer corrections without losing other fields', async t
   } }] }) }))
   const result = JSON.parse((await handler(event({ review: true }))).body)
   const answer = JSON.parse(result.content[0].text)
-  assert.equal(answer.translation, 'Corrected')
+  assert.equal(answer.translation, 'Draft')
   assert.equal(answer.source, 'Nahw')
+  assert.equal(result.review.reviewed.translation, 'Corrected')
+  assert.ok(result.review.flags.some(f => f.includes('Verify both versions')))
   assert.equal(result.review.status, 'reviewed')
 })
