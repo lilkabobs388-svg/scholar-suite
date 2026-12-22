@@ -1,10 +1,9 @@
-import { useState, useEffect, useRef } from "react";
+import { useEffect, useState, useRef } from "react";
 import * as pdfjsLib from "pdfjs-dist";
 import pdfjsWorker from "pdfjs-dist/build/pdf.worker.mjs?url";
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfjsWorker;
 
-const TABS = ["Research", "Study Planner", "Translator"];
 
 const COLORS = {
   bg: "#0f0e17",
@@ -21,7 +20,6 @@ const COLORS = {
 };
 
 const systemFont = "'Crimson Pro', Georgia, serif";
-const monoFont = "'DM Mono', 'Courier New', monospace";
 const sansFont = "'DM Sans', sans-serif";
 
 const LIBRARY_KEY = "scholarSuiteLibrary";
@@ -30,12 +28,13 @@ const LIBRARY_KEY = "scholarSuiteLibrary";
 const EXCERPT_WINDOW_CHARS = 4000; // Arabic — denser tokenization, kept conservative
 const LATIN_EXCERPT_WINDOW_CHARS = 9000; // English/transliterated — cheaper per character
 
-async function callClaude(messages, systemPrompt, maxTokens = 1200) {
+export async function callClaude(messages, systemPrompt, maxTokens = 1200, options = {}) {
   const body = {
     model: "llama-3.3-70b-versatile",
     max_tokens: maxTokens,
     system: systemPrompt,
     messages,
+    ...options,
   };
   const res = await fetch("/api/chat", {
     method: "POST",
@@ -53,29 +52,62 @@ async function callClaude(messages, systemPrompt, maxTokens = 1200) {
 }
 
 // Shared book library — persisted in localStorage, used by Research and Translator
-function useBookLibrary() {
-  const [library, setLibrary] = useState([]);
-
-  useEffect(() => {
+export function useBookLibrary() {
+  const [library, setLibrary] = useState(() => {
     try {
       const saved = localStorage.getItem(LIBRARY_KEY);
-      if (saved) setLibrary(JSON.parse(saved));
+      return saved ? JSON.parse(saved) : [];
     } catch (e) {
       console.error("Failed to load library", e);
+      return [];
     }
+  });
+  const database = useRef(null);
+  useEffect(() => {
+    let active = true;
+    const request = indexedDB.open('scholar-suite-books', 1);
+    request.onupgradeneeded = () => request.result.createObjectStore('books', { keyPath: 'id' });
+    request.onsuccess = () => {
+      if (!active) { request.result.close(); return; }
+      database.current = request.result;
+      const tx = request.result.transaction('books', 'readonly');
+      const all = tx.objectStore('books').getAll();
+      all.onsuccess = () => {
+        if (!active) return;
+        const stored = all.result;
+        setLibrary(previous => {
+          const merged = new Map([...previous, ...stored].map(book => [book.id, book]));
+          return [...merged.values()];
+        });
+        // Preserve books from the earlier localStorage library.
+        try {
+          const legacy = JSON.parse(localStorage.getItem(LIBRARY_KEY) || '[]');
+          const write = request.result.transaction('books', 'readwrite');
+          for (const book of legacy) write.objectStore('books').put(book);
+          write.oncomplete = () => localStorage.removeItem(LIBRARY_KEY);
+        } catch (error) { console.warn('Could not migrate library', error); }
+      };
+    };
+    request.onerror = () => console.warn('Book storage unavailable');
+    return () => { active = false; database.current?.close(); database.current = null; };
   }, []);
 
   function persist(next) {
     setLibrary(next);
-    try {
-      localStorage.setItem(LIBRARY_KEY, JSON.stringify(next));
-    } catch (e) {
-      console.error("Failed to save library — storage may be full", e);
+    if (database.current) {
+      const tx = database.current.transaction('books', 'readwrite');
+      const store = tx.objectStore('books');
+      store.clear();
+      for (const book of next) store.put(book);
+      tx.onerror = () => window.alert('Could not save the library. Device storage may be full.');
+    } else {
+      try { localStorage.setItem(LIBRARY_KEY, JSON.stringify(next)); }
+      catch { window.alert('Could not save the library. Device storage may be full.'); }
     }
   }
 
-  function addBook(name, text) {
-    const book = { id: Date.now().toString(), name, text, chars: text.length, dateAdded: new Date().toISOString() };
+  function addBook(name, text, pages) {
+    const book = { id: Date.now().toString(), name, text, pages, chars: text.length, dateAdded: new Date().toISOString() };
     persist([...library, book]);
     return book;
   }
@@ -288,7 +320,7 @@ async function getAlternateKeywords(topic, isArabicScript) {
       .split(",")
       .map((s) => s.trim().replace(/^["'\u201c\u201d]+|["'\u201c\u201d]+$/g, ""))
       .filter(Boolean);
-  } catch (e) {
+  } catch {
     return [];
   }
 }
@@ -323,32 +355,6 @@ async function findRelevantExcerpt(fullText, topic) {
 // Finds where a pasted passage actually occurs in a selected book and returns the
 // surrounding text — used by the Translator so the AI can see the real sentences
 // around what's being translated (helps with pronouns, references, exact wording).
-function findSurroundingContext(bookText, snippet, contextChars = 800) {
-  if (!bookText || !snippet) return null;
-  const looksArabic = /[\u0600-\u06FF]/.test(snippet);
-
-  if (looksArabic) {
-    const { normalized, map } = normalizeArabicWithMap(bookText);
-    const normSnippet = normalizeArabicPlain(snippet.trim()).slice(0, 60);
-    if (normSnippet.length < 10) return null;
-    const idx = normalized.indexOf(normSnippet);
-    if (idx === -1) return null;
-    const originalIdx = map[idx] ?? 0;
-    const start = Math.max(0, originalIdx - contextChars);
-    const end = Math.min(bookText.length, originalIdx + normSnippet.length + contextChars);
-    return bookText.slice(start, end);
-  }
-
-  const lower = bookText.toLowerCase();
-  const snippetLower = snippet.trim().toLowerCase().slice(0, 60);
-  if (snippetLower.length < 10) return null;
-  const idx = lower.indexOf(snippetLower);
-  if (idx === -1) return null;
-  const start = Math.max(0, idx - contextChars);
-  const end = Math.min(bookText.length, idx + snippetLower.length + contextChars);
-  return bookText.slice(start, end);
-}
-
 function BookLibraryPanel({ library, addBook, removeBook, selectedBookId, onSelectBook }) {
   const [uploading, setUploading] = useState(false);
   const [progress, setProgress] = useState(null);
@@ -426,7 +432,7 @@ function BookLibraryPanel({ library, addBook, removeBook, selectedBookId, onSele
   );
 }
 
-function ResearchAssistant({ prefillNotes, prefillTopic, prefillBook }) {
+export function ResearchAssistant({ prefillNotes, prefillTopic, prefillBook }) {
   const [topic, setTopic] = useState(prefillTopic || "");
   const [notes, setNotes] = useState(prefillNotes || "");
   const [bookName, setBookName] = useState(prefillBook || "");
@@ -645,7 +651,7 @@ IF no notes provided but book/chapter given:
   );
 }
 
-function StudyPlanner() {
+export function StudyPlanner() {
   const [subjects, setSubjects] = useState([]);
   const [newSubject, setNewSubject] = useState("");
   const [selected, setSelected] = useState(null);
@@ -693,7 +699,7 @@ function StudyPlanner() {
       const clean = text.replace(/```json|```/g, "").trim();
       const topics = JSON.parse(clean);
       setBreakdown((prev) => ({ ...prev, [subject.id]: topics }));
-    } catch (e) {
+    } catch {
       setBreakdown((prev) => ({ ...prev, [subject.id]: ["Error generating topics"] }));
     }
     setAiLoading(false);
@@ -816,279 +822,6 @@ function StudyPlanner() {
   );
 }
 
-function ArabicTranslator({ onSendToNotes }) {
-  const [input, setInput] = useState("");
-  const [bookName, setBookName] = useState("");
-  const [result, setResult] = useState(null);
-  const [loading, setLoading] = useState(false);
-  const [mode, setMode] = useState("ar-en");
-  const { library, addBook, removeBook } = useBookLibrary();
-  const [selectedBookId, setSelectedBookId] = useState(null);
-
-  const selectedBook = library.find((b) => b.id === selectedBookId) || null;
-
-  function handleSelectBook(id) {
-    setSelectedBookId(id);
-    const book = library.find((b) => b.id === id);
-    setBookName(book ? book.name : "");
-  }
-
-  async function translate() {
-    if (!input.trim()) return;
-    setLoading(true);
-    setResult(null);
-    try {
-      let bookContext = "";
-      if (selectedBook) {
-        const context = findSurroundingContext(selectedBook.text, input);
-        if (context) {
-          bookContext = `This passage is from the book "${selectedBook.name}". Below is the REAL surrounding text from the actual book, for context only — use it to correctly understand pronouns, references, and exact intended meaning, but translate only the passage the user actually pasted, not this whole context block:\n\n--- SURROUNDING CONTEXT FROM "${selectedBook.name}" ---\n${context}\n--- END CONTEXT ---`;
-        } else {
-          bookContext = `This text is from: "${selectedBook.name}". Use your knowledge of this source to inform the translation, subject detection, and source notes.`;
-        }
-      } else if (bookName.trim()) {
-        bookContext = `This text is from: "${bookName.trim()}". Use your knowledge of this source to inform the translation, subject detection, and source notes.`;
-      }
-
-      const system = mode === "ar-en"
-  ? `You are a traditional Islamic seminary (madrasah) teacher translating Classical Arabic texts for students of traditional Islamic sciences.
-
-Your goal is NOT to produce a modern academic translation and NOT to produce a commentary. Your goal is to translate the way a teacher would explain it during a Dars (lesson).
-
-${bookContext}
-
-TRANSLATION STYLE RULES:
-1. Stay very close to the Arabic wording — do NOT excessively paraphrase.
-2. Preserve EVERY notable Arabic noun, not just famous fiqh/grammar terms — this includes ordinary nouns for physical objects, garments, actions, and states when they carry specific meaning in the text (e.g. دِرْعٌ, خِمَارٌ, مِلْحَفَة), not only abstract technical terms (e.g. al-Ijab, al-Qabul, al-Khalwah).
-3. After EVERY such Arabic term, give a short English meaning in parentheses immediately after — e.g. "dirʿ (garment/shirt)", "khimār (head-covering)", "al-Khalwah (seclusion)".
-4. Do not replace traditional Islamic terminology with modern legal/academic language. Prefer terms a madrasah teacher would actually use (e.g. ينعقد = "happens / takes place / occurs", not "is concluded" or "is executed").
-5. Translate the intended scholarly meaning, not merely the dictionary meaning.
-6. Remain faithful to the Arabic sentence structure whenever possible — do not reorder into smooth modern English at the cost of structure.
-7. Do not over-explain inside the translation itself — save explanation for the explanation field.
-8. The translation should sound like classroom notes, not a published book or academic paper.
-9. Assume the reader is a student studying a traditional text.
-
-WORD-BY-WORD RULES:
-- Add harakat (vowelling) wherever reasonably certain, on every Arabic word/phrase in wordByWord.
-- Keep grammatically related words together as one unit when appropriate (e.g. a noun with its attached preposition).
-- Every word/phrase entry must preserve Arabic terminology in transliteration with meaning, exactly as in the running translation.
-- Keep meanings concise — a few words, not a full sentence.
-
-GENERAL:
-- Determine the likely subject automatically (Fiqh, Usul al-Fiqh, Nahw, Sarf, Balaghah, Aqidah, Tafsir, Hadith, Mantiq, Tajwid, Seerah, Islamic History, Uloom al-Quran, Uloom al-Hadith, etc.) and translate according to that subject's conventions.
-- Do NOT produce awkward machine-like English, but also do NOT smooth it into a modern paraphrase that loses the classroom register.
-
-Respond ONLY with valid JSON in this exact format — no extra text, no markdown fences:
-{
-  "wordByWord": [{"arabic": "vowelled arabic word or phrase", "english": "meaning, with transliteration + (gloss) for any notable term"}],
-  "translation": "the full running translation as a single string, in classroom-Dars style",
-  "explanation": "2-4 sentence beginner-friendly explanation in simple language",
-  "terms": [{"arabic": "arabic term", "transliteration": "romanized", "meaning": "concise meaning"}],
-  "irab": [{"word": "arabic word", "role": "grammatical role", "state": "grammatical state", "explanation": "short explanation"}],
-  "studyTip": "one sentence on the main point a student should remember",
-  "source": "Field: detected subject e.g. Hanafi Fiqh, Nahw, Balaghah",
-  "formality": "classical"
-}`
-  : `You are an expert English-to-Arabic translator. Produce natural fluent Arabic. Respond ONLY with valid JSON: {"translation":"arabic text","transliteration":"romanized guide","notes":"any notes","formality":"formal or casual"}`;
-
-      const text = await callClaude([{ role: "user", content: `Translate:\n\n${input}` }], system, 1600);
-      const clean = text.replace(/```json|```/g, "").trim();
-      const parsed = JSON.parse(clean);
-      setResult(parsed);
-    } catch (e) {
-      setResult({ translation: "Translation error. Please try again.", source: e.message, formality: "—" });
-    }
-    setLoading(false);
-  }
-
-  const SectionLabel = ({ children, color }) => (
-    <div style={{ fontFamily: sansFont, fontSize: "0.72rem", color: color || COLORS.muted, textTransform: "uppercase", letterSpacing: "0.07em", marginBottom: "0.6rem", fontWeight: 600 }}>
-      {children}
-    </div>
-  );
-
-  const Card = ({ children, borderColor, bg }) => (
-    <div style={{ marginBottom: "1rem", padding: "0.85rem 1rem", background: bg || COLORS.surface, borderRadius: "8px", border: `1px solid ${borderColor || COLORS.border}` }}>
-      {children}
-    </div>
-  );
-
-  return (
-    <div style={{ maxWidth: "780px", margin: "0 auto", height: "100%", overflowY: "auto", paddingBottom: "2rem", boxSizing: "border-box" }}>
-      {/* Mode toggle */}
-      <div style={{ display: "flex", gap: "0.75rem", marginBottom: "1.25rem", justifyContent: "center" }}>
-        {[["ar-en", "العربية → English"], ["en-ar", "English → العربية"]].map(([v, label]) => (
-          <button
-            key={v}
-            onClick={() => { setMode(v); setResult(null); setInput(""); }}
-            style={{ padding: "0.5rem 1.25rem", borderRadius: "20px", border: `1.5px solid ${mode === v ? COLORS.accent : COLORS.border}`, background: mode === v ? COLORS.accent + "22" : COLORS.card, color: mode === v ? COLORS.accent : COLORS.muted, fontFamily: sansFont, fontSize: "0.875rem", cursor: "pointer" }}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
-
-      {/* Book library */}
-      <div style={{ marginBottom: "0.75rem" }}>
-        <BookLibraryPanel
-          library={library}
-          addBook={addBook}
-          removeBook={removeBook}
-          selectedBookId={selectedBookId}
-          onSelectBook={handleSelectBook}
-        />
-      </div>
-
-      {/* Book name */}
-      <div style={{ marginBottom: "0.75rem" }}>
-        <input
-          value={bookName}
-          onChange={(e) => { setBookName(e.target.value); setSelectedBookId(null); }}
-          placeholder="Type a name, or select a book above"
-          style={{ ...inputStyle, fontSize: "0.875rem" }}
-        />
-        {selectedBook && (
-          <div style={{ fontFamily: sansFont, fontSize: "0.75rem", color: COLORS.green, marginTop: "0.3rem" }}>
-            ✓ Reading from your uploaded PDF ({selectedBook.chars.toLocaleString()} chars)
-          </div>
-        )}
-      </div>
-
-      {/* Input area */}
-      <div style={{ background: COLORS.card, borderRadius: "12px", border: `1px solid ${COLORS.border}`, overflow: "hidden" }}>
-        <textarea
-          value={input}
-          onChange={(e) => setInput(e.target.value)}
-          placeholder={mode === "ar-en" ? "أدخل النص العربي هنا..." : "Enter English text here..."}
-          style={{ width: "100%", minHeight: "160px", background: "transparent", border: "none", outline: "none", padding: "1.25rem", fontFamily: mode === "ar-en" ? "'Noto Naskh Arabic', serif" : sansFont, fontSize: mode === "ar-en" ? "1.2rem" : "1rem", color: COLORS.text, resize: "vertical", direction: mode === "ar-en" ? "rtl" : "ltr", lineHeight: 1.8, boxSizing: "border-box" }}
-        />
-        <div style={{ borderTop: `1px solid ${COLORS.border}`, padding: "0.75rem 1rem", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-          <span style={{ fontFamily: sansFont, fontSize: "0.8rem", color: COLORS.muted }}>{input.length} chars</span>
-          <button onClick={translate} disabled={loading || !input.trim()} style={btnStyle(loading || !input.trim())}>
-            {loading ? "Translating..." : "Translate →"}
-          </button>
-        </div>
-      </div>
-
-      {loading && <div style={{ marginTop: "1.5rem" }}><LoadingDots label="Translating" /></div>}
-
-      {result && !loading && (
-        <div style={{ marginTop: "1.5rem", display: "flex", flexDirection: "column", gap: "0" }}>
-
-          {/* ── WORD BY WORD ── */}
-          {mode === "ar-en" && result.wordByWord && result.wordByWord.length > 0 && (
-            <div style={{ background: COLORS.card, borderRadius: "12px 12px 0 0", border: `1px solid ${COLORS.border}`, borderBottom: "none", padding: "1.1rem 1.25rem" }}>
-              <SectionLabel color={COLORS.accent}>Word by Word</SectionLabel>
-              <div style={{ display: "flex", flexDirection: "column", gap: "0.5rem" }}>
-                {result.wordByWord.map((w, i) => (
-                  <div key={i} style={{ display: "flex", alignItems: "baseline", gap: "0.75rem" }}>
-                    <span style={{ fontFamily: "'Noto Naskh Arabic', serif", fontSize: "1.1rem", color: COLORS.accentLight, direction: "rtl", minWidth: "120px", textAlign: "right" }}>{w.arabic}</span>
-                    <span style={{ color: COLORS.muted, fontSize: "0.85rem" }}>—</span>
-                    <span style={{ fontFamily: sansFont, fontSize: "0.88rem", color: COLORS.text }}>{w.english}</span>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {/* ── MAIN TRANSLATION ── */}
-          <div style={{ background: COLORS.card, border: `1px solid ${COLORS.border}`, borderTop: result.wordByWord ? `1px solid ${COLORS.border}` : undefined, borderRadius: result.wordByWord ? "0" : "12px 12px 0 0", padding: "1.1rem 1.25rem", borderBottom: "none" }}>
-            <SectionLabel color={COLORS.blue}>Translation</SectionLabel>
-            {mode === "ar-en" ? (
-              <p style={{ fontFamily: systemFont, fontSize: "1.1rem", color: COLORS.text, lineHeight: 1.85, margin: 0 }}>
-                {result.translation}
-              </p>
-            ) : (
-              <p style={{ fontFamily: "'Noto Naskh Arabic', serif", fontSize: "1.3rem", color: COLORS.text, lineHeight: 1.85, margin: 0, direction: "rtl" }}>
-                {result.translation}
-              </p>
-            )}
-          </div>
-
-          {/* ── SIMPLE EXPLANATION ── */}
-          {result.explanation && (
-            <div style={{ background: COLORS.green + "0f", border: `1px solid ${COLORS.border}`, borderTop: `1px solid ${COLORS.green}22`, padding: "1rem 1.25rem", borderBottom: "none" }}>
-              <SectionLabel color={COLORS.green}>Simple Explanation</SectionLabel>
-              <p style={{ fontFamily: sansFont, fontSize: "0.88rem", color: COLORS.text, margin: 0, lineHeight: 1.7 }}>{result.explanation}</p>
-            </div>
-          )}
-
-          {/* ── KEY TERMS ── */}
-          {result.terms && result.terms.length > 0 && (
-            <div style={{ background: COLORS.card, border: `1px solid ${COLORS.border}`, borderTop: `1px solid ${COLORS.blue}22`, padding: "1rem 1.25rem", borderBottom: "none" }}>
-              <SectionLabel color={COLORS.blue}>Key Terms</SectionLabel>
-              <div style={{ display: "flex", flexDirection: "column", gap: "0.4rem" }}>
-                {result.terms.map((t, i) => (
-                  <div key={i} style={{ display: "flex", gap: "0.5rem", alignItems: "baseline", flexWrap: "wrap" }}>
-                    {t.arabic && <span style={{ fontFamily: "'Noto Naskh Arabic', serif", fontSize: "1rem", color: COLORS.accentLight }}>{t.arabic}</span>}
-                    {t.arabic && <span style={{ color: COLORS.muted, fontSize: "0.8rem" }}>·</span>}
-                    <span style={{ fontFamily: monoFont, fontSize: "0.83rem", color: COLORS.accent }}>{t.transliteration}</span>
-                    <span style={{ color: COLORS.muted, fontSize: "0.83rem" }}>—</span>
-                    <span style={{ fontFamily: sansFont, fontSize: "0.83rem", color: COLORS.muted }}>{t.meaning}</span>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {/* ── I'RAB HIGHLIGHTS ── */}
-          {mode === "ar-en" && result.irab && result.irab.length > 0 && (
-            <div style={{ background: COLORS.card, border: `1px solid ${COLORS.border}`, borderTop: `1px solid ${COLORS.border}`, padding: "1rem 1.25rem", borderBottom: "none" }}>
-              <SectionLabel color="#c896d8">I'rab Highlights</SectionLabel>
-              <div style={{ display: "flex", flexDirection: "column", gap: "0.5rem" }}>
-                {result.irab.map((r, i) => (
-                  <div key={i} style={{ fontFamily: sansFont, fontSize: "0.85rem", color: COLORS.text, lineHeight: 1.6 }}>
-                    <span style={{ fontFamily: "'Noto Naskh Arabic', serif", fontSize: "1rem", color: COLORS.accentLight }}>{r.word}</span>
-                    <span style={{ color: COLORS.muted }}> — {r.role}{r.state ? `, therefore ${r.state}` : ""}. </span>
-                    {r.explanation && <span style={{ color: COLORS.muted, fontSize: "0.82rem" }}>{r.explanation}</span>}
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {/* ── STUDY TIP + SOURCE ── */}
-          <div style={{ background: COLORS.surface, border: `1px solid ${COLORS.border}`, borderTop: `1px solid ${COLORS.accent}22`, borderRadius: "0 0 12px 12px", padding: "1rem 1.25rem" }}>
-            {result.studyTip && (
-              <div style={{ marginBottom: result.source ? "0.75rem" : 0 }}>
-                <SectionLabel color={COLORS.accent}>Study Tip</SectionLabel>
-                <p style={{ fontFamily: sansFont, fontSize: "0.875rem", color: COLORS.text, margin: 0, lineHeight: 1.6 }}>💡 {result.studyTip}</p>
-              </div>
-            )}
-            {result.source && (
-              <div>
-                <SectionLabel>Source</SectionLabel>
-                <p style={{ fontFamily: monoFont, fontSize: "0.82rem", color: COLORS.muted, margin: 0 }}>{result.source}</p>
-              </div>
-            )}
-            {/* Actions */}
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: "1rem", paddingTop: "0.75rem", borderTop: `1px solid ${COLORS.border}` }}>
-              <button
-                onClick={() => onSendToNotes(result.translation || "", bookName)}
-                style={{ fontFamily: sansFont, fontSize: "0.85rem", color: COLORS.green, background: COLORS.green + "11", border: `1px solid ${COLORS.green}44`, borderRadius: "8px", padding: "0.4rem 0.9rem", cursor: "pointer" }}
-              >
-                📝 Send to Research Notes
-              </button>
-              <button
-                onClick={() => {
-                  const txt = result.wordByWord
-                    ? result.wordByWord.map(w => `${w.arabic} — ${w.english}`).join("\n") + "\n\n" + result.translation
-                    : result.translation;
-                  navigator.clipboard.writeText(txt);
-                }}
-                style={{ fontFamily: sansFont, fontSize: "0.8rem", color: COLORS.muted, background: "none", border: "none", cursor: "pointer" }}
-              >
-                📋 Copy
-              </button>
-            </div>
-          </div>
-
-        </div>
-      )}
-    </div>
-  );
-}
-
 function LoadingDots({ label }) {
   return (
     <div style={{ display: "flex", alignItems: "center", gap: "0.75rem", justifyContent: "center", padding: "3rem" }}>
@@ -1122,61 +855,3 @@ const btnStyle = (disabled) => ({
   whiteSpace: "nowrap",
 });
 
-export default function App() {
-  const [activeTab, setActiveTab] = useState(0);
-  const [notesPrefill, setNotesPrefill] = useState("");
-  const [topicPrefill, setTopicPrefill] = useState("");
-  const [bookPrefill, setBookPrefill] = useState("");
-
-  function handleSendToNotes(translation, bookName) {
-    setNotesPrefill(translation);
-    setTopicPrefill("Translated from Arabic");
-    setBookPrefill(bookName || "");
-    setActiveTab(0);
-  }
-
-  return (
-    <>
-      <style>{`
-        @import url('https://fonts.googleapis.com/css2?family=Crimson+Pro:ital,wght@0,400;0,600;1,400&family=DM+Sans:wght@400;500;600&family=DM+Mono&family=Noto+Naskh+Arabic:wght@400;600&display=swap');
-        * { box-sizing: border-box; }
-        body { margin: 0; background: ${COLORS.bg}; }
-        textarea, input { color-scheme: dark; }
-        textarea::placeholder, input::placeholder { color: ${COLORS.muted}; }
-        @keyframes pulse {
-          0%, 100% { opacity: 0.3; transform: scale(0.8); }
-          50% { opacity: 1; transform: scale(1); }
-        }
-        ::-webkit-scrollbar { width: 6px; }
-        ::-webkit-scrollbar-track { background: ${COLORS.bg}; }
-        ::-webkit-scrollbar-thumb { background: ${COLORS.border}; border-radius: 3px; }
-      `}</style>
-      <div style={{ minHeight: "100vh", background: COLORS.bg, display: "flex", flexDirection: "column" }}>
-        <div style={{ padding: "1.5rem 2rem 0", borderBottom: `1px solid ${COLORS.border}` }}>
-          <div style={{ display: "flex", alignItems: "baseline", gap: "0.75rem", marginBottom: "1.25rem" }}>
-            <h1 style={{ fontFamily: systemFont, fontSize: "1.8rem", color: COLORS.accentLight, margin: 0, fontWeight: 400 }}>Scholar Suite</h1>
-            <span style={{ fontFamily: sansFont, fontSize: "0.8rem", color: COLORS.muted }}>Research · Study · Translate</span>
-          </div>
-          <div style={{ display: "flex" }}>
-            {TABS.map((tab, i) => (
-              <button
-                key={i}
-                onClick={() => setActiveTab(i)}
-                style={{ padding: "0.65rem 1.5rem", background: "none", border: "none", borderBottom: `2px solid ${activeTab === i ? COLORS.accent : "transparent"}`, color: activeTab === i ? COLORS.accent : COLORS.muted, fontFamily: sansFont, fontSize: "0.9rem", fontWeight: activeTab === i ? "600" : "400", cursor: "pointer", transition: "all 0.15s" }}
-              >
-                {tab}
-              </button>
-            ))}
-          </div>
-        </div>
-        <div style={{ flex: 1, padding: "1.5rem 2rem", overflow: "hidden" }}>
-          <div style={{ height: "calc(100vh - 160px)" }}>
-            {activeTab === 0 && <ResearchAssistant prefillNotes={notesPrefill} prefillTopic={topicPrefill} prefillBook={bookPrefill} />}
-            {activeTab === 1 && <StudyPlanner />}
-            {activeTab === 2 && <ArabicTranslator onSendToNotes={handleSendToNotes} />}
-          </div>
-        </div>
-      </div>
-    </>
-  );
-}

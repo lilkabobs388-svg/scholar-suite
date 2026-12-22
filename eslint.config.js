@@ -18,4 +18,7 @@ export default defineConfig([
       parserOptions: { ecmaFeatures: { jsx: true } },
     },
   },
+  { files: ['netlify/**/*.js'], languageOptions: { globals: globals.node } },
+  { files: ['tests/**/*.js'], languageOptions: { globals: globals.node } },
+  { files: ['src/App.jsx'], rules: { 'react-refresh/only-export-components': 'off' } },
 ])
