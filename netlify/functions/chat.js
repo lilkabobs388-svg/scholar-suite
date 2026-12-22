@@ -13,6 +13,12 @@ const providers = [
     url: 'https://openrouter.ai/api/v1/chat/completions'
   }
 ];
+// A different model on Groq can review when another provider is unavailable.
+// Both Groq models share the provider's quota.
+const groqReviewer = {
+  name: 'Groq Qwen', key: 'GROQ_API_KEY', model: 'qwen/qwen3.8-27b',
+  url: 'https://api.groq.com/openai/v1/chat/completions'
+};
 
 async function complete(provider, messages, maxTokens) {
   const key = process.env[provider.key];
@@ -81,7 +87,9 @@ export const handler = async (event) => {
     let original;
     try { original = parseJson(draft); }
     catch { review.reason = 'invalid_draft'; }
-    for (const provider of original ? available.filter(p => p.name !== primary.name) : []) {
+    const reviewers = available.filter(p => p.name !== primary.name);
+    if (primary.name === 'Groq') reviewers.push(groqReviewer);
+    for (const provider of original ? reviewers : []) {
       try {
         const response = await complete(provider, [
           { role: 'system', content: 'Review a classical Arabic translation against the supplied passage. Return JSON only with translation (complete corrected translation), explanation (short), terms (up to 5 objects with arabic, transliteration, meaning), irab (up to 3 corrected entries with word, role, state, explanation), and flags (short disagreements or uncertainties). Keep the response concise. Preserve the source meaning and technical terms. An imperative such as اعلم is built on sukun. In Hikmah, distinguish the substrate from the form inhering in it. Omit uncertain grammatical labels.' },
