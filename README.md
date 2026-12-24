@@ -23,9 +23,9 @@ The translation comparison uses its own `/api/translate` Netlify Function and th
 
 - `TRANSLATOR_GROQ_API_KEY`
 - `TRANSLATOR_GEMINI_API_KEY`
-- `TRANSLATOR_OPENROUTER_API_KEY`
+- `TRANSLATOR_COHERE_API_KEY`
 
-For local Netlify development, put the same names in an ignored `.env.local` file at the project root. Never put keys in the browser, source files, or chat. These names are read only by `netlify/functions/translate.js`; the existing Research, Library and Planner API route continues using its existing provider variables. A missing translation key disables only its matching comparison card. OpenRouter’s `openrouter/free` may choose different underlying models across requests.
+For local Netlify development, put the same names in an ignored `.env.local` file at the project root. Never put keys in the browser, source files, or chat. These names are read only by `netlify/functions/translate.js`; the existing Research, Library and Planner API route continues using its existing provider variables. A missing translation key disables only its matching comparison card. Cohere’s Command A Translate trial key is limited to 1,000 calls per month and 20 requests per minute; long outputs can be limited by the model’s documented output window.
 
 Other AI features continue to use the existing `/api/chat` function and its existing provider settings. The translation comparison does not call that function.
 

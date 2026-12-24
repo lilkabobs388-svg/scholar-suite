@@ -1,7 +1,7 @@
 const providers = [
   { id: 'groq', name: 'Groq', key: 'TRANSLATOR_GROQ_API_KEY', model: 'openai/gpt-oss-120b', url: 'https://api.groq.com/openai/v1/chat/completions' },
   { id: 'gemini', name: 'Gemini', key: 'TRANSLATOR_GEMINI_API_KEY', model: 'gemini-3.5-flash-lite', url: 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions' },
-  { id: 'openrouter', name: 'OpenRouter', key: 'TRANSLATOR_OPENROUTER_API_KEY', model: 'openrouter/free', url: 'https://openrouter.ai/api/v1/chat/completions' }
+  { id: 'cohere', name: 'Cohere · Command A Translate', key: 'TRANSLATOR_COHERE_API_KEY', model: 'command-a-translate-08-2025', url: 'https://api.cohere.com/v2/chat', format: 'cohere' }
 ];
 const reply = (data, statusCode = 200) => ({ statusCode, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
 
@@ -9,20 +9,24 @@ async function translate(provider, passage, instructions) {
   const key = process.env[provider.key];
   if (!key) return { id: provider.id, name: provider.name, status: 'not_configured' };
   try {
-    const response = await fetch(provider.url, {
-      method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
-      body: JSON.stringify({ model: provider.model, max_tokens: 5000, messages: [
+    const messages = [
         { role: 'system', content: instructions },
         { role: 'user', content: passage }
-      ] }),
+      ];
+    const response = await fetch(provider.url, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
+      body: JSON.stringify({ model: provider.model, max_tokens: 5000, messages }),
       signal: AbortSignal.timeout(60000)
     });
     if (!response.ok) return { id: provider.id, name: provider.name, status: response.status === 429 ? 'rate_limited' : 'provider_error' };
     const data = await response.json();
     const choice = data.choices?.[0];
-    const content = choice?.message?.content;
+    const content = provider.format === 'cohere'
+      ? data.message?.content?.filter(part => part.type === 'text').map(part => part.text).join('')
+      : choice?.message?.content;
     if (typeof content !== 'string' || !content.trim()) return { id: provider.id, name: provider.name, status: 'empty_response' };
-    return { id: provider.id, name: provider.name, model: data.model || provider.model, status: choice.finish_reason === 'stop' ? 'complete' : 'possibly_incomplete', content };
+    const finish = provider.format === 'cohere' ? data.finish_reason : choice?.finish_reason;
+    return { id: provider.id, name: provider.name, model: data.model || provider.model, status: ['stop', 'COMPLETE'].includes(finish) ? 'complete' : 'possibly_incomplete', content };
   } catch (error) {
     return { id: provider.id, name: provider.name, status: error?.name === 'TimeoutError' || error?.name === 'AbortError' ? 'timeout' : 'provider_error' };
   }
