@@ -69,6 +69,15 @@
 .passage-words button.unknown { background: var(--soft); border-color: var(--gold); color: var(--green); }
 .practice-question { padding: 10px 0; border-top: 1px solid var(--line); margin-top: 14px; }
 .topic-row { display: block; padding: 6px 0; }
+.translation-comparison { display: grid; gap: 14px; grid-template-columns: minmax(0,1fr); align-items: start; }
+.translation-output { white-space: pre-wrap; margin: 20px 0; }
+.rating { display: flex; gap: 7px; align-items: center; flex-wrap: wrap; border-top: 1px solid var(--line); padding-top: 14px; }
+.rating > span, .rating-note { color: var(--muted); font-size: .85rem; }
+.rating button { padding: 6px 10px; }
+.rating button.selected-rating { border-color: var(--gold); background: var(--soft); color: var(--green); font-weight: 700; }
+.rating-note { display: block; margin-top: 13px; }
+.rating-note textarea { min-height: 65px; font-size: .9rem; }
+@media (min-width: 900px) { .translation-comparison { grid-template-columns: repeat(3, minmax(0,1fr)); } }
 @media (min-width: 1024px) {
   .desk-content:has(.translation-layout) { max-width: 1200px; }
   .translation-layout { grid-template-columns: minmax(0, 1fr) minmax(220px, 30%); }
