@@ -62,7 +62,7 @@ function TranslationLab() {
     } catch (e) { setError(e.message || 'Could not reach the translation service.'); }
     finally { setBusy(false); }
   }
-  const statusText = { not_configured: 'Key not configured in Netlify yet.', rate_limited: 'Provider rate limit reached. Try later.', provider_error: 'Provider request failed. Check its key and model access.', timeout: 'Provider took too long to respond.', empty_response: 'Provider returned an empty translation.', possibly_incomplete: 'The response may have been cut off; check its ending.' };
+  const statusText = { not_configured: 'Key not configured in Netlify yet.', rate_limited: 'Provider rate limit reached. Try later.', invalid_key: 'Provider rejected this API key (HTTP 401). Check that the key is active and copied correctly.', access_denied: 'Provider denied API access for this key (HTTP 403).', model_unavailable: 'Provider could not use this model (HTTP 404 or 422). Check model access.', provider_error: 'Provider request failed.', timeout: 'Provider took too long to respond.', empty_response: 'Provider returned an empty translation.', possibly_incomplete: 'The response may have been cut off; check its ending.' };
   return <section>
     <div className="eyebrow">TRANSLATION COMPARISON</div><h1>Translate and compare</h1>
     <p className="intro">One passage, four independent translations, all following your translation instructions. Rate each result to help choose the best fit.</p>
@@ -80,7 +80,7 @@ function TranslationLab() {
         {item.status === 'possibly_incomplete' && <p className="hint" role="status">{statusText[item.status]}</p>}
         <div className="rating" aria-label={`Rate ${item.name} translation`}><span>Your rating</span>{[1,2,3,4,5].map(n => <button key={n} className={ratings[item.id]?.score === n ? 'selected-rating' : ''} aria-label={`${n} out of 5`} aria-pressed={ratings[item.id]?.score === n} onClick={() => setRatings(old => ({ ...old, [item.id]: { ...old[item.id], score: n } }))}>{n}★</button>)}</div>
         <label className="rating-note">Optional note<textarea value={ratings[item.id]?.note || ''} onChange={e => setRatings(old => ({ ...old, [item.id]: { ...old[item.id], note: e.target.value } }))} placeholder="What worked or needs improvement?" /></label>
-      </> : <p role="status" className="hint">{statusText[item.status] || 'No result available.'}</p>}
+      </> : <p role="status" className="hint">{statusText[item.status] ? `${statusText[item.status]}${item.status === 'provider_error' && item.httpStatus ? ` (HTTP ${item.httpStatus})` : ''}` : 'No result available.'}</p>}
     </article>)}</div>}
     {results.length === 0 && !busy && <p className="hint">Results will appear here after you request a comparison.</p>}
   </section>;
