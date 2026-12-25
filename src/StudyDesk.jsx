@@ -72,7 +72,7 @@ function TranslationLab() {
       <div className="actions"><span className="hint">Each provider runs independently.</span><button className="primary" disabled={busy || !passage.trim()} onClick={run}>{busy ? 'Translating…' : 'Translate with all four'}</button></div>
     </div>
     {error && <p role="alert">{error}</p>}
-    {busy && <div className="translation-comparison">{['Groq', 'Gemini', 'Cohere · Command A Translate', 'Mistral · Small'].map(name => <div className="paper" key={name}><div className="eyebrow">{name.toUpperCase()}</div><div className="skeleton" /><div className="skeleton" /></div>)}</div>}
+    {busy && <div className="translation-comparison">{['Groq', 'Gemini', 'Cohere · Command A Translate', 'OpenRouter · Free Router'].map(name => <div className="paper" key={name}><div className="eyebrow">{name.toUpperCase()}</div><div className="skeleton" /><div className="skeleton" /></div>)}</div>}
     {!busy && results.length > 0 && <div className="translation-comparison">{results.map(item => <article className="paper comparison-card" key={item.id}>
       <div className="eyebrow">{item.name.toUpperCase()}{item.model ? ` · ${item.model}` : ''}</div>
       {item.content ? <>
