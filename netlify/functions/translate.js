@@ -4,6 +4,7 @@ const providers = [
   { id: 'cohere', name: 'Cohere · Command A Translate', key: 'TRANSLATOR_COHERE_API_KEY', model: 'command-a-translate-08-2025', url: 'https://api.cohere.com/v2/chat', format: 'cohere' },
   { id: 'openrouter', name: 'OpenRouter · Free Router', key: 'TRANSLATOR_OPENROUTER_API_KEY', model: 'openrouter/free', url: 'https://openrouter.ai/api/v1/chat/completions' }
 ];
+const PROVIDER_TIMEOUT_MS = 14000;
 const reply = (data, statusCode = 200) => ({ statusCode, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
 
 async function translate(provider, passage, instructions) {
@@ -17,7 +18,10 @@ async function translate(provider, passage, instructions) {
     const response = await fetch(provider.url, {
       method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
       body: JSON.stringify({ model: provider.model, max_tokens: 5000, messages }),
-      signal: AbortSignal.timeout(60000)
+      // Netlify's 20-second response-header window is shorter than the function's
+      // 60-second execution cap. Bound each parallel provider call so one stalled
+      // model becomes a per-provider timeout instead of a whole-request 502.
+      signal: AbortSignal.timeout(PROVIDER_TIMEOUT_MS)
     });
     if (!response.ok) {
       const status = response.status === 429 ? 'rate_limited' : response.status === 401 ? 'invalid_key' : response.status === 403 ? 'access_denied' : [404, 422].includes(response.status) ? 'model_unavailable' : 'provider_error';
@@ -46,4 +50,3 @@ export const handler = async event => {
   const results = await Promise.all(providers.map(provider => translate(provider, body.passage, body.instructions)));
   return reply({ results });
 };
-
