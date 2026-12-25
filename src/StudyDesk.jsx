@@ -4,6 +4,7 @@ import * as pdfjs from 'pdfjs-dist';
 import worker from 'pdfjs-dist/build/pdf.worker.mjs?url';
 import { callClaude, useBookLibrary } from './App.jsx';
 import './desk.css';
+import { translationRules } from './translationRules.js';
 
 pdfjs.GlobalWorkerOptions.workerSrc = worker;
 const tabs = ['Translate', 'Research', 'Library', 'Saved', 'Study', 'Planner'];
@@ -19,37 +20,10 @@ function useStore(key, fallback) {
   }, [key, value]);
   return [value, setValue];
 }
-function parseAnswer(text) {
-  const clean = text.replace(/^\s*```(?:json)?\s*|\s*```\s*$/g, '').trim();
-  const obj = JSON.parse(clean);
-  if (typeof obj.translation !== 'string') throw new Error('The model returned an incomplete answer. Try again.');
-  return obj;
-}
-const prompt = `Act as a Dars-e-Nizami teacher across subjects. Translate the entire passage closely in clear classroom language. Preserve technical terms and distinguish the author's claims from other views. Keep the explanation simple and grounded in the text. Do not invent classifications, arguments or definitions. Separate obvious footnotes and flag uncertain readings. Use subject-specific meanings. For grammatical or philosophical ambiguity, prefer a short cautious explanation. Return only valid JSON with exactly these eight fields, in this order:
-{"translation":"complete close translation","explanation":"two short sentences","terms":[{"arabic":"term","transliteration":"romanization","meaning":"brief contextual definition"}],"wordByWord":[{"arabic":"vowelled phrase","english":"short meaning"}],"irab":[{"word":"word","role":"role","state":"state","explanation":"reason"}],"studyTip":"one sentence","source":"subject","formality":"classical"}
-Limit terms to 5, wordByWord to 6 key phrases, and irab to 3 reliable examples. Use empty arrays when uncertain. The separate passage practice panel supports individual word lookup. Keep every field concise.
-When relevant, distinguish the substrate (mahall) from that which inheres in it (hall) in Hikmah. Surah is form. In Nahw, do not interpret mufrad as having only one dictionary meaning. A harf conveys meaning through its relation to something else. An imperative such as اعلم is built on sukun. In Usul, translate the actual legal terms and preserve the scope of each ruling. الخروج والبروز can mean going out and appearing publicly in the relevant passage. Check grammatical labels against the sentence before including them.`;
 function IconNav({ tab, setTab }) {
   return <nav className="desk-nav" aria-label="Workspace">
     {tabs.map((t, i) => <button key={t} className={tab === t ? 'selected' : ''} onClick={() => setTab(t)} aria-current={tab === t ? 'page' : undefined}><span aria-hidden="true">{symbols[i]}</span>{t}</button>)}
   </nav>;
-}
-function WordSheet({ word, close, save }) {
-  const [detail, setDetail] = useState(null);
-  const [error, setError] = useState('');
-  useEffect(() => {
-    let active = true;
-    callClaude([{ role: 'user', content: word.arabic }], 'Explain this Arabic word in context if possible. Return JSON only with root, pattern, meaning and irab strings. Say unknown when uncertain.', 500)
-      .then(t => { if (active) setDetail(JSON.parse(t.replace(/```json|```/g, '').trim())); })
-      .catch(e => { if (active) setError(e.message); });
-    return () => { active = false; };
-  }, [word]);
-  return <div className="sheet-backdrop" onClick={close}><section className="word-sheet" role="dialog" aria-modal="true" aria-label="Word details" onClick={e => e.stopPropagation()}>
-    <button className="close" onClick={close}>Close</button>
-    <h2 className="arabic">{word.arabic}</h2><p>{word.english}</p>
-    {detail ? <dl>{['root','pattern','meaning','irab'].map(k => <div key={k}><dt>{k === 'irab' ? "I’rab" : k}</dt><dd>{detail[k] || 'Unknown'}</dd></div>)}</dl> : error ? <p role="alert">{error}</p> : <div className="skeleton" />}
-    <button className="primary" onClick={() => save({ ...word, ...detail })}>Save vocabulary</button>
-  </section></div>;
 }
 function SubjectPicker({ subjects, setSubjects, subject, setSubject }) {
   const [adding, setAdding] = useState(false);
@@ -68,124 +42,50 @@ function SubjectPicker({ subjects, setSubjects, subject, setSubject }) {
     {adding && <div className="actions"><input className="search" value={name} onChange={e => setName(e.target.value)} placeholder="Subject name" /><button onClick={add}>Add</button></div>}
   </div>;
 }
-function PassagePractice({ passage, subject, language, saveWords }) {
-  const [selected, setSelected] = useState([]);
-  const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState('');
-  const tokens = passage.split(/([\p{L}\p{M}\p{N}]+)/gu);
-  function toggle(i) { setSelected(old => old.includes(i) ? old.filter(x => x !== i) : [...old, i]); }
-  async function addWords() {
-    const words = selected.map(i => ({ id: i, word: tokens[i] }));
-    if (!words.length) return;
-    setBusy(true); setMessage('');
-    try {
-      const response = await callClaude([{ role:'user', content: JSON.stringify({ subject: subject || 'Detect from passage', passage, words }) }],
-        `For each selected word, explain its meaning in this passage in ${language}. Return only a JSON array of objects with id (the supplied number), meaning, root, pattern, irab. Use unknown for uncertain or inapplicable fields. Respect the subject and context.`, 1400);
-      const details = JSON.parse(response.replace(/```json|```/g, '').trim());
-      if (!Array.isArray(details)) throw new Error('Invalid vocabulary response. Try again.');
-      const items = words.map(w => {
-        const detail = details.find(d => d.id === w.id);
-        return { id: crypto.randomUUID(), subject, date: new Date().toISOString(), passage,
-          vocabulary: { arabic: w.word, meaning: detail?.meaning || 'Needs review', root: detail?.root, pattern: detail?.pattern, irab: detail?.irab } };
-      });
-      saveWords(items); setSelected([]); setMessage('Added to Study practice.');
-    } catch (e) { setMessage(e.message); } finally { setBusy(false); }
-  }
-  return <aside className="paper passage-practice"><div className="eyebrow">VOCABULARY PRACTICE</div><h2>Do you know this word?</h2>
-    <p className="hint">Select unfamiliar words in your passage. Add them to your practice cards.</p>
-    {passage.trim() ? <div className="passage-words" dir="auto">{tokens.map((t,i) => i % 2 ?
-      <button key={i} className={selected.includes(i) ? 'unknown' : ''} aria-pressed={selected.includes(i)} onClick={() => toggle(i)}>{t}</button> : <span key={i}>{t}</span>)}</div>
-      : <p className="hint">Your passage will appear here as you type.</p>}
-    <button className="primary" disabled={!selected.length || busy} onClick={addWords}>{busy ? 'Preparing…' : `Add ${selected.length || ''} to practice`}</button>
-    {message && <p role="status">{message}</p>}
-  </aside>;
-}
-function Translate({ save, bookmark, acceptReview, sendToResearch, subjects, setSubjects, subject, setSubject, saveWords }) {
-  const [input, setInput] = useState('');
-  const [language, setLanguage] = useState('English');
-  const [direction, setDirection] = useState('ar');
-  const [review, setReview] = useState(true);
-  const [result, setResult] = useState(null);
-  const [meta, setMeta] = useState(null);
+function TranslationLab() {
+  const [passage, setPassage] = useState('');
+  const [results, setResults] = useState([]);
+  const [ratings, setRatings] = useStore('ss-translation-ratings', {});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [word, setWord] = useState(null);
-  const [compare, setCompare] = useState(false);
-  const [savedId, setSavedId] = useState(null);
   async function run() {
-    if (!input.trim()) return;
-    setBusy(true); setError(''); setResult(null); setMeta(null);
+    if (!passage.trim() || busy) return;
+    setBusy(true); setError(''); setResults([]);
     try {
-      const system = direction === 'ar' ? prompt + ` Subject: ${subject || 'detect from passage'}. Write explanations and meanings in ${language}.` : 'Translate the English into natural formal Arabic. Return only JSON with translation, explanation, terms, wordByWord, irab, studyTip, source, formality.';
-      async function request(instructions) {
-        const response = await fetch('/api/chat', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ system: instructions, messages: [{ role: 'user', content: input }], max_tokens: 2000, review }) });
-        const data = await response.json();
-        if (data.error) throw new Error(data.error);
-        return data;
-      }
-      let data = await request(system);
-      let answer;
-      try { answer = parseAnswer(data.content.map(x => x.text).join('\n')); }
-      catch {
-        data = await request(system + ' Your previous response could not be read. Return compact JSON only. Prioritize a complete translation. Use empty arrays for wordByWord and irab if needed.');
-        try { answer = parseAnswer(data.content.map(x => x.text).join('\n')); }
-        catch { throw new Error('The model returned incomplete JSON twice. Try a shorter passage.'); }
-      }
-      setResult(answer);
-      setMeta(data.review || null);
-      const id = crypto.randomUUID();
-      setSavedId(id);
-      save({ id, input, subject: subject || answer.source, result: answer, meta: data.review || null, date: new Date().toISOString(), notes: '', bookmarked: false });
-    } catch (e) { setError(e.message); }
+      const response = await fetch('/api/translate', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ passage: passage.trim(), instructions: translationRules })
+      });
+      const responseText = await response.text();
+      let data;
+      try { data = JSON.parse(responseText); }
+      catch { throw new Error(`Translation service returned an invalid response (HTTP ${response.status}, ${response.headers.get('content-type') || 'unknown content type'}).`); }
+      if (!response.ok) throw new Error(data.error || `The comparison request failed (HTTP ${response.status}).`);
+      setResults(Array.isArray(data.results) ? data.results : []);
+    } catch (e) { setError(e.message || 'Could not reach the translation service.'); }
     finally { setBusy(false); }
   }
-  function exportCard() {
-    const canvas = document.createElement('canvas'); canvas.width = 1200; canvas.height = 900;
-    const ctx = canvas.getContext('2d'); ctx.fillStyle = '#f5edda'; ctx.fillRect(0, 0, 1200, 900);
-    ctx.strokeStyle = '#a17b37'; ctx.lineWidth = 4; ctx.strokeRect(35,35,1130,830);
-    ctx.fillStyle = '#24483e'; ctx.font = 'bold 36px Georgia'; ctx.fillText('Scholar Suite', 75, 95);
-    ctx.font = '30px Georgia'; ctx.fillStyle = '#302b22';
-    let y = 160;
-    for (const paragraph of (input + '\n\n' + result.translation).split('\n')) {
-      let line = '';
-      for (const part of paragraph.split(/\s+/)) {
-        if (ctx.measureText(line + ' ' + part).width > 1030) { ctx.fillText(line, 80, y); y += 43; line = ''; }
-        line += (line ? ' ' : '') + part;
-      }
-      ctx.fillText(line, 80, y); y += 43;
-      if (y > 810) break;
-    }
-    const a = document.createElement('a'); a.download = 'scholar-suite.png'; a.href = canvas.toDataURL('image/png'); a.click();
-  }
+  const statusText = { not_configured: 'Key not configured in Netlify yet.', rate_limited: 'Provider rate limit reached. Try later.', invalid_key: 'Provider rejected this API key (HTTP 401). Check that the key is active and copied correctly.', access_denied: 'Provider denied API access for this key (HTTP 403).', model_unavailable: 'Provider could not use this model (HTTP 404 or 422). Check model access.', provider_error: 'Provider request failed.', timeout: 'Provider took too long to respond.', empty_response: 'Provider returned an empty translation.', possibly_incomplete: 'The response may have been cut off; check its ending.' };
   return <section>
-    <div className="eyebrow">THE TRANSLATION DESK</div><h1>Read with understanding</h1>
-    <p className="intro">Bring a passage to your desk for a close, classroom-style reading.</p>
-    <div className="translation-layout"><div className="translation-main">
+    <div className="eyebrow">TRANSLATION COMPARISON</div><h1>Translate and compare</h1>
+    <p className="intro">One passage, two independent translations, both following your translation instructions. Rate each result to help choose the best fit.</p>
     <div className="paper">
-      <div className="controls"><select value={direction} onChange={e => setDirection(e.target.value)}><option value="ar">Arabic → translation</option><option value="en">English → Arabic</option></select>
-        <select value={language} onChange={e => setLanguage(e.target.value)} disabled={direction === 'en'}><option>English</option><option>Urdu</option></select></div>
-      <SubjectPicker subjects={subjects} setSubjects={setSubjects} subject={subject} setSubject={setSubject} />
-      <label htmlFor="passage" className="eyebrow">PASSAGE</label>
-      <textarea id="passage" className={direction === 'ar' ? 'arabic' : ''} dir={direction === 'ar' ? 'rtl' : 'ltr'} value={input} onChange={e => setInput(e.target.value)} placeholder={direction === 'ar' ? 'أدخل النص العربي هنا…' : 'Enter English text…'} />
-      <div className="actions"><label><input type="checkbox" checked={review} onChange={e => setReview(e.target.checked)} /> Request a second review</label><button className="primary" disabled={busy || !input.trim()} onClick={run}>{busy ? 'Reading…' : 'Translate →'}</button></div>
+      <label htmlFor="translation-passage" className="eyebrow">ARABIC PASSAGE</label>
+      <textarea id="translation-passage" className="arabic" dir="rtl" value={passage} onChange={e => setPassage(e.target.value)} placeholder="أدخل النص العربي هنا…" />
+      <div className="actions"><span className="hint">Each provider runs independently.</span><button className="primary" disabled={busy || !passage.trim()} onClick={run}>{busy ? 'Translating…' : 'Translate with both'}</button></div>
     </div>
-    </div>
-    <PassagePractice key={direction + (direction === 'ar' ? input : result?.translation || '')} passage={direction === 'ar' ? input : result?.translation || ''} subject={subject || result?.source} language={language} saveWords={saveWords} />
-    <div className="translation-result">
-    {busy && <div className="paper"><div className="skeleton" /><div className="skeleton" /></div>}
     {error && <p role="alert">{error}</p>}
-    {result && <div className="paper result">
-      <div className="eyebrow">RUNNING TRANSLATION</div><p className="reading" dir={language === 'Urdu' || direction === 'en' ? 'rtl' : 'ltr'}>{result.translation}</p>
-      {result.explanation && <><h3>Simple explanation</h3><p>{result.explanation}</p></>}
-      {result.wordByWord?.length > 0 && <><h3>Word by word</h3><div className="word-list" dir="rtl">{result.wordByWord.map((w,i) => <button className="arabic" key={i} onClick={() => setWord(w)}>{w.arabic}</button>)}</div><p className="hint">Tap a word for its meaning, root and i’rab.</p></>}
-      {result.terms?.length > 0 && <><h3>Definitions of key terms</h3>{result.terms.map((t,i) => <p key={i}><span className="arabic">{t.arabic}</span> · {t.transliteration} · {t.meaning}</p>)}</>}
-      {result.irab?.length > 0 && <><h3>I’rab notes</h3>{result.irab.map((r,i) => <p key={i}>{r.word} · {r.role} · {r.state} · {r.explanation}</p>)}</>}
-      {result.studyTip && <p className="tip">Study tip · {result.studyTip}</p>}
-      {meta && <><p className="hint">{meta.status === 'reviewed' ? `Reviewed by ${meta.reviewer}` : meta.reason === 'no_alternate' ? 'Second review unavailable. No alternate provider was available.' : meta.reason === 'invalid_draft' ? 'Second review could not read the draft.' : 'Second review failed. Try again later.'}</p><button onClick={() => setCompare(!compare)}>{compare ? 'Hide review' : 'Compare outputs'}</button>{compare && <div><p>{meta.status === 'reviewed' ? 'Second review completed. Verify disagreements against your text.' : 'Review unavailable.'}</p><div className="compare"><p>Draft · {meta.draft?.translation}</p><p>Review · {meta.reviewed?.translation || 'Unavailable'}</p></div>{meta.flags?.map((f,i) => <p key={i}>Verify this · {f}</p>)}{meta.attempts?.map((a,i) => <p className="hint" key={i}>{a.provider} · {a.reason.replaceAll('_',' ')}</p>)}{meta.reviewed && <button onClick={() => { setResult(meta.reviewed); const next = { ...meta, accepted: true }; setMeta(next); acceptReview(savedId, next); }} disabled={meta.accepted}>Use reviewed version</button>}</div>}</>}
-      <div className="actions wrap"><button onClick={() => bookmark(savedId)}>♡ Bookmark</button><button onClick={() => sendToResearch(result.translation)}>Research notes</button><button onClick={exportCard}>Image card</button><button onClick={() => window.print()}>Print / PDF</button></div>
-    </div>}
-    </div></div>
-    {word && <WordSheet word={word} close={() => setWord(null)} save={w => { save({ id: crypto.randomUUID(), subject, vocabulary: w, date: new Date().toISOString() }); setWord(null); }} />}
+    {busy && <div className="translation-comparison">{['Groq', 'Cohere · Command A Translate'].map(name => <div className="paper" key={name}><div className="eyebrow">{name.toUpperCase()}</div><div className="skeleton" /><div className="skeleton" /></div>)}</div>}
+    {!busy && results.length > 0 && <div className="translation-comparison">{results.map(item => <article className="paper comparison-card" key={item.id}>
+      <div className="eyebrow">{item.name.toUpperCase()}{item.model ? ` · ${item.model}` : ''}</div>
+      {item.content ? <>
+        <div className="reading translation-output" dir="auto">{item.content}</div>
+        {item.status === 'possibly_incomplete' && <p className="hint" role="status">{statusText[item.status]}</p>}
+        <div className="rating" aria-label={`Rate ${item.name} translation`}><span>Your rating</span>{[1,2,3,4,5].map(n => <button key={n} className={ratings[item.id]?.score === n ? 'selected-rating' : ''} aria-label={`${n} out of 5`} aria-pressed={ratings[item.id]?.score === n} onClick={() => setRatings(old => ({ ...old, [item.id]: { ...old[item.id], score: n } }))}>{n}★</button>)}</div>
+        <label className="rating-note">Optional note<textarea value={ratings[item.id]?.note || ''} onChange={e => setRatings(old => ({ ...old, [item.id]: { ...old[item.id], note: e.target.value } }))} placeholder="What worked or needs improvement?" /></label>
+      </> : <p role="status" className="hint">{statusText[item.status] ? `${statusText[item.status]}${item.status === 'provider_error' && item.httpStatus ? ` (HTTP ${item.httpStatus})` : ''}` : 'No result available.'}</p>}
+    </article>)}</div>}
+    {results.length === 0 && !busy && <p className="hint">Results will appear here after you request a comparison.</p>}
   </section>;
 }
 
@@ -262,7 +162,6 @@ function Saved({ entries, setEntries }) {
   </section>;
 }
 function SubjectPractice({ subjects, entries, setSubjects }) {
-  const [subject, setSubject] = useState('');
   const [request, setRequest] = useState('');
   const [questions, setQuestions] = useState([]);
   const [shown, setShown] = useState([]);
@@ -390,7 +289,7 @@ export default function StudyDesk() {
     <aside className="desk-side"><div className="brand"><span className="seal">✦</span><div>Scholar Suite<small>STUDY DESK</small></div></div><IconNav tab={tab} setTab={setTab} /></aside>
     <main className="desk-main"><header className="desk-header"><div className="mobile-brand">✦ Scholar Suite</div><span className="desktop-label">Personal study desk</span><button onClick={() => setTheme(theme === 'light' ? 'dark' : 'light')}>{theme === 'light' ? '☾ Dark' : '☀ Light'}</button></header>
       <AnimatePresence mode="wait"><motion.div key={tab} className="desk-content" initial={{ opacity: 0, y: 5 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: .15 }}>
-        {tab === 'Translate' && <Translate subjects={subjects} setSubjects={setSubjects} subject={subject} setSubject={setSubject} saveWords={items => setEntries(old => [...items, ...old])} save={e => setEntries(old => [e, ...old])} acceptReview={(id, meta) => setEntries(old => old.map(e => e.id === id ? { ...e, result: meta.reviewed, meta } : e))} bookmark={id => setEntries(old => old.map(e => e.id === id ? { ...e, bookmarked: true } : e))} sendToResearch={t => { setPrefill(t); setTab('Research'); }} />}
+        {tab === 'Translate' && <TranslationLab />}
         {tab === 'Research' && <ResearchDesk initial={prefill} library={library.library} save={e => setEntries(old => [e, ...old])} />}
         {tab === 'Library' && <Library {...library} />}
         {tab === 'Saved' && <Saved entries={entries} setEntries={setEntries} />}
@@ -400,3 +299,4 @@ export default function StudyDesk() {
     </main>
   </div>;
 }
+

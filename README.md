@@ -8,7 +8,7 @@ Use a current Node.js release supported by Vite 8. Run `npm ci`, then `npm run d
 
 ## Workspace
 
-- **Translate** supports all study subjects, Arabic and English directions, English or Urdu explanations, an eight-field Arabic translation response, optional second-model review, comparison, definitions below the translation, history, bookmarks, image cards and printing to PDF. Choose a subject or let the model identify it.
+- **Translate** is a translation-only comparison lab. It sends the same Arabic passage and custom translation rules independently to Groq, Gemini, Cohere and OpenRouter, then shows each output separately for a user rating from 1 to 5 and an optional note. It does not route one provider’s request through another provider or invoke the app’s reviewer. Ratings and notes are stored in this browser only.
 - **Passage vocabulary** shows the full passage beside the translator on wider screens and below the input on phones. Select unfamiliar words to add contextual meanings and grammar details to Study.
 - **Research** creates notes from pasted material or matching library pages.
 - **Library** imports text-layer PDFs, keeps page numbers, retrieves matching excerpts and saves excerpt highlights. Scanned PDFs require OCR before import. Existing library entries without page metadata remain readable but cannot provide reliable page citations.
@@ -17,9 +17,17 @@ Use a current Node.js release supported by Vite 8. Run `npm ci`, then `npm run d
 - **Planner** tracks subjects and topics and can request suggestions.
 - **Offline** caches the built interface and local content after the first successful online visit. AI requests require a connection. Browser storage is device-specific and may be evicted.
 
-## Model routing
+## Translation keys and other AI features
 
-The function tries Groq, Gemini and OpenRouter in that order when available. A requested review uses a different available provider and returns the draft, corrected answer and uncertainty flags. If review fails, the draft remains available. The reviewer can still make mistakes, so check scholarly claims against the text.
+The translation comparison uses its own `/api/translate` Netlify Function and three independent credentials. Configure these environment variables in Netlify under **Site configuration → Environment variables**, with Functions access enabled, then redeploy:
+
+- `TRANSLATOR_GROQ_API_KEY`
+- `TRANSLATOR_GEMINI_API_KEY`
+- `TRANSLATOR_COHERE_API_KEY`
+
+For local Netlify development, put the same names in an ignored `.env.local` file at the project root. Never put keys in the browser, source files, or chat. These names are read only by `netlify/functions/translate.js`; the existing Research, Library and Planner API route continues using its existing provider variables. A missing translation key disables only its matching comparison card. Cohere’s Command A Translate trial key is limited to 1,000 calls per month and 20 requests per minute; long outputs can be limited by the model’s documented output window.
+
+Other AI features continue to use the existing `/api/chat` function and its existing provider settings. The translation comparison does not call that function.
 
 No existing credentials were replaced or tested against live accounts. The project does not include credentials. Provider availability and billing depend on the account and model.
 
@@ -33,8 +41,9 @@ Terms checked in December 2026. Recheck before relying on a free allowance.
 - [Cerebras rate limits](https://inference-docs.cerebras.ai/support/rate-limits) describe a time-limited credit trial.
 - [Hugging Face inference pricing](https://huggingface.co/docs/inference-providers/en/pricing) describes limited included credits and metered usage beyond them.
 
-Mistral, Cerebras and Hugging Face are research candidates and are not enabled in the router.
+OpenRouter is enabled for translation comparisons through its free-model router, which may select different underlying models. Cerebras and Hugging Face are research candidates and are not enabled in the router.
 
 ## Limitations
 
 PDF extraction depends on the document’s text layer and reading order. There is no built-in OCR. Page retrieval uses normalized keyword matching and can miss relevant passages. Word details and review flags are model-generated. Existing live deployment behavior and real provider responses have not been verified in this local build.
+
