@@ -2,7 +2,7 @@ const providers = [
   { id: 'groq', name: 'Groq', key: 'TRANSLATOR_GROQ_API_KEY', model: 'openai/gpt-oss-120b', url: 'https://api.groq.com/openai/v1/chat/completions' },
   { id: 'gemini', name: 'Gemini', key: 'TRANSLATOR_GEMINI_API_KEY', model: 'gemini-3.5-flash-lite', url: 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions' },
   { id: 'cohere', name: 'Cohere · Command A Translate', key: 'TRANSLATOR_COHERE_API_KEY', model: 'command-a-translate-08-2025', url: 'https://api.cohere.com/v2/chat', format: 'cohere' },
-  { id: 'mistral', name: 'Mistral · Small', key: 'TRANSLATOR_MISTRAL_API_KEY', model: 'mistral-small-latest', url: 'https://api.mistral.ai/v1/chat/completions' }
+  { id: 'openrouter', name: 'OpenRouter · Free Router', key: 'TRANSLATOR_OPENROUTER_API_KEY', model: 'openrouter/free', url: 'https://openrouter.ai/api/v1/chat/completions' }
 ];
 const reply = (data, statusCode = 200) => ({ statusCode, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
 
