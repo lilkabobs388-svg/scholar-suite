@@ -56,8 +56,11 @@ function TranslationLab() {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ passage: passage.trim(), instructions: translationRules })
       });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || 'The comparison request failed.');
+      const responseText = await response.text();
+      let data;
+      try { data = JSON.parse(responseText); }
+      catch { throw new Error(`Translation service returned an invalid response (HTTP ${response.status}, ${response.headers.get('content-type') || 'unknown content type'}).`); }
+      if (!response.ok) throw new Error(data.error || `The comparison request failed (HTTP ${response.status}).`);
       setResults(Array.isArray(data.results) ? data.results : []);
     } catch (e) { setError(e.message || 'Could not reach the translation service.'); }
     finally { setBusy(false); }
