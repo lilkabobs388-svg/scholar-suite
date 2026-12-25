@@ -65,14 +65,14 @@ function TranslationLab() {
   const statusText = { not_configured: 'Key not configured in Netlify yet.', rate_limited: 'Provider rate limit reached. Try later.', provider_error: 'Provider request failed. Check its key and model access.', timeout: 'Provider took too long to respond.', empty_response: 'Provider returned an empty translation.', possibly_incomplete: 'The response may have been cut off; check its ending.' };
   return <section>
     <div className="eyebrow">TRANSLATION COMPARISON</div><h1>Translate and compare</h1>
-    <p className="intro">One passage, three independent translations, all following your translation instructions. Rate each result to help choose the best fit.</p>
+    <p className="intro">One passage, four independent translations, all following your translation instructions. Rate each result to help choose the best fit.</p>
     <div className="paper">
       <label htmlFor="translation-passage" className="eyebrow">ARABIC PASSAGE</label>
       <textarea id="translation-passage" className="arabic" dir="rtl" value={passage} onChange={e => setPassage(e.target.value)} placeholder="أدخل النص العربي هنا…" />
-      <div className="actions"><span className="hint">Each provider runs independently.</span><button className="primary" disabled={busy || !passage.trim()} onClick={run}>{busy ? 'Translating…' : 'Translate with all three'}</button></div>
+      <div className="actions"><span className="hint">Each provider runs independently.</span><button className="primary" disabled={busy || !passage.trim()} onClick={run}>{busy ? 'Translating…' : 'Translate with all four'}</button></div>
     </div>
     {error && <p role="alert">{error}</p>}
-    {busy && <div className="translation-comparison">{['Groq', 'Gemini', 'Cohere · Command A Translate'].map(name => <div className="paper" key={name}><div className="eyebrow">{name.toUpperCase()}</div><div className="skeleton" /><div className="skeleton" /></div>)}</div>}
+    {busy && <div className="translation-comparison">{['Groq', 'Gemini', 'Cohere · Command A Translate', 'Mistral · Small'].map(name => <div className="paper" key={name}><div className="eyebrow">{name.toUpperCase()}</div><div className="skeleton" /><div className="skeleton" /></div>)}</div>}
     {!busy && results.length > 0 && <div className="translation-comparison">{results.map(item => <article className="paper comparison-card" key={item.id}>
       <div className="eyebrow">{item.name.toUpperCase()}{item.model ? ` · ${item.model}` : ''}</div>
       {item.content ? <>
@@ -296,3 +296,4 @@ export default function StudyDesk() {
     </main>
   </div>;
 }
+
