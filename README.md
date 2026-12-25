@@ -8,7 +8,7 @@ Use a current Node.js release supported by Vite 8. Run `npm ci`, then `npm run d
 
 ## Workspace
 
-- **Translate** is a translation-only comparison lab. It sends the same Arabic passage and the same custom translation rules independently to Groq, Gemini and OpenRouter, then shows each output separately for a user rating from 1 to 5 and an optional note. It does not route one provider’s request through another provider or invoke the app’s reviewer. Ratings and notes are stored in this browser only.
+- **Translate** is a translation-only comparison lab. It sends the same Arabic passage and custom translation rules independently to Groq, Gemini, Cohere and Mistral, then shows each output separately for a user rating from 1 to 5 and an optional note. It does not route one provider’s request through another provider or invoke the app’s reviewer. Ratings and notes are stored in this browser only.
 - **Passage vocabulary** shows the full passage beside the translator on wider screens and below the input on phones. Select unfamiliar words to add contextual meanings and grammar details to Study.
 - **Research** creates notes from pasted material or matching library pages.
 - **Library** imports text-layer PDFs, keeps page numbers, retrieves matching excerpts and saves excerpt highlights. Scanned PDFs require OCR before import. Existing library entries without page metadata remain readable but cannot provide reliable page citations.
@@ -41,8 +41,9 @@ Terms checked in December 2026. Recheck before relying on a free allowance.
 - [Cerebras rate limits](https://inference-docs.cerebras.ai/support/rate-limits) describe a time-limited credit trial.
 - [Hugging Face inference pricing](https://huggingface.co/docs/inference-providers/en/pricing) describes limited included credits and metered usage beyond them.
 
-Mistral, Cerebras and Hugging Face are research candidates and are not enabled in the router.
+Mistral is enabled for translation comparisons using `TRANSLATOR_MISTRAL_API_KEY`. Cerebras and Hugging Face are research candidates and are not enabled in the router.
 
 ## Limitations
 
 PDF extraction depends on the document’s text layer and reading order. There is no built-in OCR. Page retrieval uses normalized keyword matching and can miss relevant passages. Word details and review flags are model-generated. Existing live deployment behavior and real provider responses have not been verified in this local build.
+
