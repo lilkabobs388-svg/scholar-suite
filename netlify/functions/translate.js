@@ -19,7 +19,10 @@ async function translate(provider, passage, instructions) {
       body: JSON.stringify({ model: provider.model, max_tokens: 5000, messages }),
       signal: AbortSignal.timeout(60000)
     });
-    if (!response.ok) return { id: provider.id, name: provider.name, status: response.status === 429 ? 'rate_limited' : 'provider_error' };
+    if (!response.ok) {
+      const status = response.status === 429 ? 'rate_limited' : response.status === 401 ? 'invalid_key' : response.status === 403 ? 'access_denied' : [404, 422].includes(response.status) ? 'model_unavailable' : 'provider_error';
+      return { id: provider.id, name: provider.name, status, httpStatus: response.status };
+    }
     const data = await response.json();
     const choice = data.choices?.[0];
     const content = provider.format === 'cohere'
